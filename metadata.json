@@ -1,0 +1,6 @@
+{
+  "name": "Liquid Launcher",
+  "description": "1280x720 landscape Android 5+ TV launcher with OpenGL ES 2.0 liquid glass shaders (flat-to-spherical refraction, RGB dispersion, dual-layer box blur, background-interpolated thin edge light) and root folder wallpaper slideshow.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
