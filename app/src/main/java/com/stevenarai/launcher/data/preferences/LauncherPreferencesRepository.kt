@@ -52,12 +52,12 @@ class LauncherPreferencesRepository(private val context: Context) {
                 ?: LauncherSettings.DEFAULT_WALLPAPER_FOLDER,
             slideshowEnabled = prefs[Keys.SLIDESHOW_ENABLED] ?: true,
             slideshowIntervalSeconds = prefs[Keys.SLIDESHOW_INTERVAL] ?: 15,
-            glassBlurRadiusPx = ((if (isV2) prefs[Keys.GLASS_BLUR_RADIUS] else null) ?: 8.0f).coerceIn(0f, 32f),
-            glassSphericalStrength = ((if (isV2) prefs[Keys.GLASS_SPHERICAL] else null) ?: 0.17f).coerceIn(0f, 1f),
+            glassBlurRadiusPx = ((if (isV2) prefs[Keys.GLASS_BLUR_RADIUS] else null) ?: 4.0f).coerceIn(0f, 32f),
+            glassSphericalStrength = ((if (isV2) prefs[Keys.GLASS_SPHERICAL] else null) ?: 0.13f).coerceIn(0f, 1f),
             glassRefractiveIndex = ((if (isV2) prefs[Keys.GLASS_IOR] else null) ?: 2.00f).coerceIn(1.00f, 2.00f),
             glassDispersionIntensity = ((if (isV2) prefs[Keys.GLASS_DISPERSION] else null) ?: 0.50f).coerceIn(0f, 1f),
             glassBrightnessBias = ((if (isV2) prefs[Keys.GLASS_BRIGHTNESS] else null) ?: 0.32f).coerceIn(-0.50f, 0.50f),
-            glassNoiseStrength = ((if (isV2) prefs[Keys.GLASS_NOISE] else null) ?: 0.22f).coerceIn(0f, 1f),
+            glassNoiseStrength = ((if (isV2) prefs[Keys.GLASS_NOISE] else null) ?: 0.82f).coerceIn(0f, 1f),
             glassEdgeRadialBlur = ((if (isV2) prefs[Keys.GLASS_RADIAL_BLUR] else null) ?: 0.30f).coerceIn(0f, 1f),
             use24HourClock = prefs[Keys.USE_24H_CLOCK] ?: true,
             pinnedPackages = prefs[Keys.PINNED_PACKAGES] ?: emptySet(),
@@ -70,12 +70,12 @@ class LauncherPreferencesRepository(private val context: Context) {
         context.launcherDataStore.edit { prefs ->
             if (prefs[Keys.GLASS_PARAMS_VERSION] != GLASS_PARAMS_VERSION_CURRENT) {
                 prefs[Keys.GLASS_PARAMS_VERSION] = GLASS_PARAMS_VERSION_CURRENT
-                prefs[Keys.GLASS_BLUR_RADIUS] = 8.0f
-                prefs[Keys.GLASS_SPHERICAL] = 0.17f
+                prefs[Keys.GLASS_BLUR_RADIUS] = 4.0f
+                prefs[Keys.GLASS_SPHERICAL] = 0.13f
                 prefs[Keys.GLASS_IOR] = 2.00f
                 prefs[Keys.GLASS_DISPERSION] = 0.50f
                 prefs[Keys.GLASS_BRIGHTNESS] = 0.32f
-                prefs[Keys.GLASS_NOISE] = 0.22f
+                prefs[Keys.GLASS_NOISE] = 0.82f
                 prefs[Keys.GLASS_RADIAL_BLUR] = 0.30f
             }
         }
@@ -184,6 +184,6 @@ class LauncherPreferencesRepository(private val context: Context) {
     }
 
     companion object {
-        private const val GLASS_PARAMS_VERSION_CURRENT = 4
+        private const val GLASS_PARAMS_VERSION_CURRENT = 5
     }
 }

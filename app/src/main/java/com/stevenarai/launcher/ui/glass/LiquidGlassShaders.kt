@@ -216,6 +216,17 @@ object LiquidGlassShaders {
             }
         }
 
+        // 5-tap fan along the refraction axis. R/B-biased UVs keep the RGB dispersion:
+        // the -step side follows the red offset (outward), the +step side the blue offset.
+        vec3 radialFan(sampler2D src, vec2 uvR, vec2 uvG, vec2 uvB, vec2 stepUv) {
+            vec3 c0 = texture2D(src, clamp(uvG, 0.002, 0.998)).rgb;
+            vec3 cLo = texture2D(src, clamp(uvR - stepUv * 0.60, 0.002, 0.998)).rgb;
+            vec3 cHi = texture2D(src, clamp(uvB + stepUv * 0.60, 0.002, 0.998)).rgb;
+            vec3 cLo2 = texture2D(src, clamp(uvR - stepUv * 1.25, 0.002, 0.998)).rgb;
+            vec3 cHi2 = texture2D(src, clamp(uvB + stepUv * 1.25, 0.002, 0.998)).rgb;
+            return c0 * 0.32 + cLo * 0.24 + cHi * 0.24 + cLo2 * 0.10 + cHi2 * 0.10;
+        }
+
         void main() {
             vec2 p = gl_FragCoord.xy - uCardCenter;
             vec2 motionDir = normalize(uMotionDir + vec2(1e-5, 0.0));
@@ -314,22 +325,30 @@ object LiquidGlassShaders {
                 glassColor = vec3(chR, chG, chB);
             }
 
-            // 2.5 Edge-only radial blur accompanying the refraction: samples fan out
-            // along the radial direction, weighted by proximity to the surface rim.
-            float radialWeight = clamp(uRadialBlurStrength, 0.0, 1.0) *
-                (1.0 - smoothstep(0.0, max(8.0, domeWidth), -worldSdf));
-            if (radialWeight > 0.002) {
-                float blurPx = 2.0 + 20.0 * radialWeight;
-                vec2 radialDir = length(p) > 0.0001 ? normalize(p) : vec2(0.0);
-                vec2 stepUv = radialDir * (blurPx / uResolution);
-                vec3 acc = texture2D(uBlurredTex, clamp(uvG, 0.002, 0.998)).rgb;
-                acc += texture2D(uBlurredTex, clamp(uvG - stepUv * 0.5, 0.002, 0.998)).rgb;
-                acc += texture2D(uBlurredTex, clamp(uvG + stepUv * 0.5, 0.002, 0.998)).rgb;
-                acc += texture2D(uBlurredTex, clamp(uvG - stepUv, 0.002, 0.998)).rgb;
-                acc += texture2D(uBlurredTex, clamp(uvG + stepUv, 0.002, 0.998)).rgb;
-                acc += texture2D(uBlurredTex, clamp(uvG - stepUv * 1.5, 0.002, 0.998)).rgb;
-                acc += texture2D(uBlurredTex, clamp(uvG + stepUv * 1.5, 0.002, 0.998)).rgb;
-                glassColor = mix(glassColor, acc / 7.0, clamp(radialWeight * 0.9, 0.0, 0.9));
+            // 2.5 Refraction-coupled edge smear: weight & width follow the actual background
+            // displacement (surfaceNormalXY * baseRefract), so the smear grows with IOR,
+            // spherical strength and focus boost, and vanishes exactly at IOR = 1.0.
+            vec2 refractPxVec = surfaceNormalXY * baseRefract * uResolution;
+            float refractPx = length(refractPxVec);
+            float refractAmt = clamp(refractPx / (0.060 * length(uResolution)), 0.0, 1.0);
+            float edgeBand = clamp(domeWidth * 0.85, 10.0, 44.0);
+            float rimMask = 1.0 - smoothstep(0.0, edgeBand, -worldSdf);
+            float radialWeight = clamp(uRadialBlurStrength, 0.0, 1.0) * rimMask * refractAmt;
+
+            if (radialWeight > 0.004) {
+                vec2 blurDirPx = refractPxVec / max(refractPx, 1e-4);
+                float blurPx = min(3.0 + 26.0 * radialWeight, minHalf * 0.55);
+                vec2 stepUv = (blurDirPx * blurPx) / uResolution;
+                vec3 acc;
+                // Reverse-weight the source: once the box blur saturates the blurred texture
+                // carries no detail, so fan out the sharp one instead.
+                if (uBlurMix > 0.5) {
+                    acc = radialFan(uSharpTex, uvR, uvG, uvB, stepUv);
+                } else {
+                    acc = radialFan(uBlurredTex, uvR, uvG, uvB, stepUv);
+                }
+                float motionAtten = 1.0 - 0.40 * smoothstep(0.15, 10.0, uMotionBlurPx);
+                glassColor = mix(glassColor, acc, clamp(radialWeight * 0.9 * motionAtten, 0.0, 0.85));
             }
 
             // 3. Brightness Bias (darken < 0, brighten > 0); pure optical glass without tint blend by default
@@ -352,7 +371,8 @@ object LiquidGlassShaders {
 
             // 4. Razor-thin perimeter-only edge light interpolated from surrounding background pixels
             float rimSigma = 0.55 + edgeMotionFactor * uMotionBlurPx * 0.22;
-            float thinRimMask = exp(-pow((worldSdf + 0.5) / rimSigma, 2.0));
+            float rimOffset = (worldSdf + 0.5) / rimSigma;
+            float thinRimMask = exp(-rimOffset * rimOffset);
             vec2 pxStep = vec2(8.0) / uResolution;
             vec3 bgL = texture2D(uBlurredTex, clamp(bgUV - vec2(pxStep.x, 0.0), 0.002, 0.998)).rgb;
             vec3 bgR = texture2D(uBlurredTex, clamp(bgUV + vec2(pxStep.x, 0.0), 0.002, 0.998)).rgb;
@@ -447,7 +467,8 @@ object LiquidGlassShaders {
             if (uShowThinRim > 0.5) {
                 vec2 sdfGrad = sdRoundedBoxGrad(p, uHalfSize, rCorner);
                 vec2 bgUV = gl_FragCoord.xy / uResolution;
-                float thinRimMask = exp(-pow((sdf + 0.5) / 0.55, 2.0));
+                float rimOffset = (sdf + 0.5) / 0.55;
+                float thinRimMask = exp(-rimOffset * rimOffset);
                 vec2 pxStep = vec2(8.0) / uResolution;
                 vec3 bgL = texture2D(uBlurredTex, clamp(bgUV - vec2(pxStep.x, 0.0), 0.002, 0.998)).rgb;
                 vec3 bgR = texture2D(uBlurredTex, clamp(bgUV + vec2(pxStep.x, 0.0), 0.002, 0.998)).rgb;

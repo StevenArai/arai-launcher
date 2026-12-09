@@ -33,13 +33,22 @@ class GlShaderProgram(
         programId = program
     }
 
+    private val uniformLocations = HashMap<String, Int>(32)
+    private val attribLocations = HashMap<String, Int>(8)
+
     fun use() {
         GLES20.glUseProgram(programId)
     }
 
-    fun getAttribLocation(name: String): Int = GLES20.glGetAttribLocation(programId, name)
+    fun getAttribLocation(name: String): Int =
+        attribLocations.getOrPut(name) { GLES20.glGetAttribLocation(programId, name) }
 
-    fun getUniformLocation(name: String): Int = GLES20.glGetUniformLocation(programId, name)
+    fun getUniformLocation(name: String): Int =
+        uniformLocations.getOrPut(name) { GLES20.glGetUniformLocation(programId, name) }
+
+    fun bindSampler(name: String, unit: Int) {
+        GLES20.glUniform1i(getUniformLocation(name), unit)
+    }
 
     fun release() {
         GLES20.glDeleteProgram(programId)

@@ -674,7 +674,7 @@ private fun LiquidGlassSettingsPane(
             title = stringResource(R.string.glass_spherical_label),
             value = uiState.settings.glassSphericalStrength,
             valueRange = 0.0f..1.0f,
-            step = 0.05f,
+            step = 0.01f,
             displayValue = "${(uiState.settings.glassSphericalStrength * 100).roundToInt()}%",
             onValueChange = onChangeSphericalStrength,
             testTagPrefix = "spherical"

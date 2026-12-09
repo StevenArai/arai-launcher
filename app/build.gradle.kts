@@ -63,7 +63,17 @@ android {
     compose = true
     buildConfig = true
   }
-  testOptions { unitTests { isIncludeAndroidResources = true } }
+  testOptions {
+    unitTests {
+      isIncludeAndroidResources = true
+      all {
+        // Robolectric's own fetcher ignores Gradle repository mirrors; point it at
+        // the Aliyun mirror so android-all-instrumented doesn't crawl from Maven Central.
+        it.systemProperty("robolectric.dependency.repo.id", "aliyun")
+        it.systemProperty("robolectric.dependency.repo.url", "https://maven.aliyun.com/repository/public")
+      }
+    }
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true

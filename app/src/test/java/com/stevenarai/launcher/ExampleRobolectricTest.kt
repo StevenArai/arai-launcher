@@ -35,12 +35,12 @@ class ExampleRobolectricTest {
     @Test
     fun `default launcher glass settings match calibrated optical preset`() {
         val defaults = LauncherSettings()
-        assertEquals(8.0f, defaults.glassBlurRadiusPx, 0.001f)
+        assertEquals(4.0f, defaults.glassBlurRadiusPx, 0.001f)
         assertEquals(2.00f, defaults.glassRefractiveIndex, 0.001f)
-        assertEquals(0.17f, defaults.glassSphericalStrength, 0.001f)
+        assertEquals(0.13f, defaults.glassSphericalStrength, 0.001f)
         assertEquals(0.50f, defaults.glassDispersionIntensity, 0.001f)
         assertEquals(0.32f, defaults.glassBrightnessBias, 0.001f)
-        assertEquals(0.22f, defaults.glassNoiseStrength, 0.001f)
+        assertEquals(0.82f, defaults.glassNoiseStrength, 0.001f)
         assertEquals(0.30f, defaults.glassEdgeRadialBlur, 0.001f)
     }
 

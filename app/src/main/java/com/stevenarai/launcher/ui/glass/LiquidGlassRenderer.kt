@@ -17,12 +17,12 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 data class GlassRenderParams(
-    val blurRadiusPx: Float = 8.0f,
-    val sphericalStrength: Float = 0.17f,
+    val blurRadiusPx: Float = 4.0f,
+    val sphericalStrength: Float = 0.13f,
     val refractiveIndex: Float = 2.00f,
     val dispersionStrength: Float = 0.50f,
     val brightnessBias: Float = 0.32f,
-    val noiseStrength: Float = 0.22f,
+    val noiseStrength: Float = 0.82f,
     val edgeRadialBlur: Float = 0.30f,
     val isSettingsOpen: Boolean = false
 )
@@ -137,6 +137,33 @@ class LiquidGlassRenderer(
             Log.e(TAG, "Failed to initialize GLES2 programs", it)
         }
 
+        // Sampler units are program state: bind them once instead of every draw call.
+        crossfadeProgram?.apply {
+            use()
+            bindSampler("uPrevTex", 0)
+            bindSampler("uCurrTex", 1)
+        }
+        blurProgram?.apply {
+            use()
+            bindSampler("uTexture", 0)
+        }
+        blitProgram?.apply {
+            use()
+            bindSampler("uTexture", 0)
+            bindSampler("uBlurredTex", 1)
+        }
+        glassProgram?.apply {
+            use()
+            bindSampler("uSharpTex", 0)
+            bindSampler("uBlurredTex", 1)
+        }
+        texturedProgram?.apply {
+            use()
+            bindSampler("uTexture", 0)
+            bindSampler("uBlurredTex", 1)
+        }
+        GLES20.glUseProgram(0)
+
         val textures = IntArray(2)
         GLES20.glGenTextures(2, textures, 0)
         prevTexId = textures[0]
@@ -216,8 +243,8 @@ class LiquidGlassRenderer(
         GLES20.glDisable(GLES20.GL_BLEND)
 
         cfProg.use()
-        bindTextureUnit(0, prevTexId, cfProg.getUniformLocation("uPrevTex"))
-        bindTextureUnit(1, currTexId, cfProg.getUniformLocation("uCurrTex"))
+        bindTextureUnit(0, prevTexId)
+        bindTextureUnit(1, currTexId)
         GLES20.glUniform1f(cfProg.getUniformLocation("uHasPrev"), if (hasPrevTex) 1f else 0f)
         GLES20.glUniform1f(cfProg.getUniformLocation("uHasCurr"), if (hasCurrTex) 1f else 0f)
         GLES20.glUniform1f(cfProg.getUniformLocation("uMix"), mixProgress)
@@ -238,11 +265,10 @@ class LiquidGlassRenderer(
             val texelLoc = bProg.getUniformLocation("uTexelSize")
             val dirLoc = bProg.getUniformLocation("uDirection")
             val radiusLoc = bProg.getUniformLocation("uBlurRadius")
-            val texLoc = bProg.getUniformLocation("uTexture")
 
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, blurHFbo)
             GLES20.glViewport(0, 0, blurWidth, blurHeight)
-            bindTextureUnit(0, sharpTex, texLoc)
+            bindTextureUnit(0, sharpTex)
             GLES20.glUniform2f(texelLoc, 1f / blurWidth.toFloat(), 1f / blurHeight.toFloat())
             GLES20.glUniform2f(dirLoc, 1f, 0f)
             GLES20.glUniform1f(radiusLoc, effectiveBlurRadius)
@@ -250,7 +276,7 @@ class LiquidGlassRenderer(
 
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, blurVFbo)
             GLES20.glViewport(0, 0, blurWidth, blurHeight)
-            bindTextureUnit(0, blurHTex, texLoc)
+            bindTextureUnit(0, blurHTex)
             GLES20.glUniform2f(texelLoc, 1f / blurWidth.toFloat(), 1f / blurHeight.toFloat())
             GLES20.glUniform2f(dirLoc, 0f, 1f)
             GLES20.glUniform1f(radiusLoc, effectiveBlurRadius)
@@ -264,8 +290,8 @@ class LiquidGlassRenderer(
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
         GLES20.glViewport(0, 0, viewportWidth, viewportHeight)
         blProg.use()
-        bindTextureUnit(0, sharpTex, blProg.getUniformLocation("uTexture"))
-        bindTextureUnit(1, blurTextureId, blProg.getUniformLocation("uBlurredTex"))
+        bindTextureUnit(0, sharpTex)
+        bindTextureUnit(1, blurTextureId)
         GLES20.glUniform1f(blProg.getUniformLocation("uBgBlurMix"), launchState?.bgBlurProgress ?: 0f)
         GLES20.glUniform1f(blProg.getUniformLocation("uBgDim"), launchState?.bgDarken ?: 0f)
         drawFullscreenQuad(blProg)
@@ -675,8 +701,8 @@ class LiquidGlassRenderer(
         )
 
         program.use()
-        bindTextureUnit(0, sharpTextureId, program.getUniformLocation("uSharpTex"))
-        bindTextureUnit(1, blurredTextureId, program.getUniformLocation("uBlurredTex"))
+        bindTextureUnit(0, sharpTextureId)
+        bindTextureUnit(1, blurredTextureId)
 
         GLES20.glUniform2f(program.getUniformLocation("uResolution"), vw, vh)
         GLES20.glUniform2f(program.getUniformLocation("uCardCenter"), centerX, centerY)
@@ -739,8 +765,8 @@ class LiquidGlassRenderer(
         setQuadNdcBounds(glLeft, glBottom, glRight, glTop, vw, vh)
 
         program.use()
-        bindTextureUnit(0, texId, program.getUniformLocation("uTexture"))
-        bindTextureUnit(1, blurredTextureId, program.getUniformLocation("uBlurredTex"))
+        bindTextureUnit(0, texId)
+        bindTextureUnit(1, blurredTextureId)
 
         GLES20.glUniform2f(program.getUniformLocation("uResolution"), vw, vh)
         GLES20.glUniform2f(
@@ -847,10 +873,9 @@ class LiquidGlassRenderer(
         if (texLoc >= 0) GLES20.glDisableVertexAttribArray(texLoc)
     }
 
-    private fun bindTextureUnit(unitIndex: Int, textureId: Int, uniformLoc: Int) {
+    private fun bindTextureUnit(unitIndex: Int, textureId: Int) {
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0 + unitIndex)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textureId)
-        GLES20.glUniform1i(uniformLoc, unitIndex)
     }
 
     private fun configureLinearTexture(texId: Int) {
