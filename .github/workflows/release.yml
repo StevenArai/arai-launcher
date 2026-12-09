@@ -12,6 +12,8 @@ jobs:
   release:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      GRADLE_CHINA_MIRRORS: "false"
     steps:
       - uses: actions/checkout@v4
 
