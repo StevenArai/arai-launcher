@@ -9,11 +9,11 @@ plugins {
 }
 
 android {
-  namespace = "com.example"
+  namespace = "com.stevenarai.launcher"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "com.stevenarai.liquidlauncher"
+    applicationId = "com.stevenarai.launcher"
     minSdk = 21
     targetSdk = 36
     versionCode = 1

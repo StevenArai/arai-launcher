@@ -1,6 +1,6 @@
 <resources>
-    <string name="app_name">Liquid Launcher</string>
-    <string name="settings_title">设置 · Liquid Launcher</string>
+    <string name="app_name">Arai Launcher</string>
+    <string name="settings_title">设置 · Arai Launcher</string>
     <string name="settings_button">设置</string>
     <string name="organize_button">管理应用</string>
     <string name="organize_done">完成整理</string>
@@ -17,6 +17,8 @@
     <string name="glass_ior_label">折射率 (IOR)</string>
     <string name="glass_dispersion_label">RGB 通道色散拆分</string>
     <string name="glass_brightness_label">玻璃明暗调节 (压暗 / 拉亮)</string>
+    <string name="glass_noise_label">玻璃噪点质感</string>
+    <string name="glass_radial_blur_label">边缘折射径向模糊</string>
     <string name="clock_24h_label">24小时制时钟</string>
     <string name="app_management_title">应用排序、置顶与隐藏</string>
     <string name="pin_app">置顶</string>
