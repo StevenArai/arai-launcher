@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.stevenarai.launcher.ui.intro.IntroRevealController
 
 /**
  * Hardware-composited [TextureView] host for [LiquidGlassRenderer] using EGL14.
@@ -291,6 +292,7 @@ fun LiquidGlassBackdropView(
     wallpaperBitmap: Bitmap?,
     renderParams: GlassRenderParams,
     isIntroActive: Boolean = false,
+    revealController: IntroRevealController? = null,
     onDesktopReady: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -298,8 +300,8 @@ fun LiquidGlassBackdropView(
     val density = LocalDensity.current.density
     val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
 
-    val renderer = remember(regionRegistry, scene, density) {
-        LiquidGlassRenderer(context, regionRegistry, scene, density)
+    val renderer = remember(regionRegistry, scene, density, revealController) {
+        LiquidGlassRenderer(context, regionRegistry, scene, density, revealController)
     }
 
     LaunchedEffect(renderer, onDesktopReady) {

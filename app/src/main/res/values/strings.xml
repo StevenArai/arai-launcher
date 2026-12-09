@@ -19,6 +19,7 @@
     <string name="glass_brightness_label">玻璃明暗调节 (压暗 / 拉亮)</string>
     <string name="glass_noise_label">玻璃噪点质感</string>
     <string name="glass_radial_blur_label">边缘折射径向模糊</string>
+    <string name="wallpaper_bottom_scrim_label">壁纸底部压暗渐变 (下 1/4)</string>
     <string name="clock_24h_label">24小时制时钟</string>
     <string name="app_management_title">应用排序、置顶与隐藏</string>
     <string name="pin_app">置顶</string>

@@ -42,6 +42,7 @@ class ExampleRobolectricTest {
         assertEquals(0.32f, defaults.glassBrightnessBias, 0.001f)
         assertEquals(0.82f, defaults.glassNoiseStrength, 0.001f)
         assertEquals(0.30f, defaults.glassEdgeRadialBlur, 0.001f)
+        assertEquals(0.25f, defaults.wallpaperBottomScrimAlpha, 0.001f)
     }
 
     @Test
@@ -303,5 +304,46 @@ class ExampleRobolectricTest {
         assertTrue(state.reachedInf)
         assertEquals(1.0f, state.maskBlend, 0.001f)
         assertTrue(state.scale >= com.stevenarai.launcher.ui.intro.IntroZoomMath.INF_SCALE_THRESHOLD)
+    }
+
+    @Test
+    fun `intro motion blur scatters one random ghost along each shape path`() {
+        val mb = com.stevenarai.launcher.ui.intro.IntroMotionBlur
+        val minFraction = mb.MIN_GHOST_FRACTION
+        assertEquals(minFraction, mb.ghostFraction(0f), 0.001f)
+        assertEquals(1f, mb.ghostFraction(1f), 0.001f)
+        assertTrue(mb.ghostFraction(0.5f) > minFraction && mb.ghostFraction(0.5f) < 1f)
+        // Ghosts never sit on top of the current frame, so moving shapes always scatter.
+        repeat(50) { assertTrue(mb.ghostFraction(kotlin.random.Random.nextFloat()) > 0f) }
+
+        assertEquals(mb.PLAYBACK_AMOUNT, mb.amount(1f), 0.001f)
+        assertTrue(mb.amount(1.6f) > mb.PLAYBACK_AMOUNT)
+        assertEquals(2.0f, mb.ghostScale(2f, 1.5f, 0f), 0.001f)
+        assertEquals(4f / 3f, mb.ghostScale(2f, 1.5f, 1f), 0.001f)
+        assertTrue(mb.ghostScale(2f, 1.5f, 0.5f) in (4f / 3f)..2f)
+        assertEquals(0.1f, mb.ghostProgress(0.1f, 0.25f, 1f / 60f, 0f), 0.0001f)
+        assertTrue(mb.ghostProgress(0.1f, 0.25f, 1f / 60f, 1f) < 0.1f)
+        // Exposure covers the display frame with headroom and is clamped for slow frames.
+        assertEquals(
+            1f / 60f * mb.SHUTTER_FRAMES,
+            mb.exposureSec(1f / 60f),
+            0.0001f
+        )
+        assertEquals(mb.MAX_EXPOSURE_SEC, mb.exposureSec(0.2f), 0.0001f)
+    }
+
+    @Test
+    fun `intro zoom step grows during acceleration and stays bounded`() {
+        var state = com.stevenarai.launcher.ui.intro.IntroZoomState()
+        var sawGrowth = false
+        var steps = 0
+        while (!state.reachedInf && steps < 180) {
+            state = com.stevenarai.launcher.ui.intro.IntroZoomMath.stepZoomState(state, 1f / 60f)
+            assertTrue(state.zoomStep in 1f..1.6f)
+            if (state.zoomStep > 1.01f) sawGrowth = true
+            steps++
+        }
+        assertTrue(sawGrowth)
+        assertTrue(state.reachedInf)
     }
 }

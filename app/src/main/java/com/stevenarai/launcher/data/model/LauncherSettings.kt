@@ -11,6 +11,7 @@ data class LauncherSettings(
     val glassBrightnessBias: Float = 0.32f,
     val glassNoiseStrength: Float = 0.82f,
     val glassEdgeRadialBlur: Float = 0.30f,
+    val wallpaperBottomScrimAlpha: Float = 0.25f,
     val use24HourClock: Boolean = true,
     val pinnedPackages: Set<String> = emptySet(),
     val hiddenPackages: Set<String> = emptySet(),

@@ -441,6 +441,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun setWallpaperBottomScrimAlpha(alpha: Float) {
+        viewModelScope.launch {
+            preferencesRepository.setWallpaperBottomScrimAlpha(alpha)
+        }
+    }
+
     fun setUse24HourClock(use24h: Boolean) {
         viewModelScope.launch {
             preferencesRepository.setUse24HourClock(use24h)

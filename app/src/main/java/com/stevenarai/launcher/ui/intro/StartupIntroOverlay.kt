@@ -1,5 +1,6 @@
 package com.stevenarai.launcher.ui.intro
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
@@ -16,17 +17,13 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.Paint
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntSize
 import com.airbnb.lottie.LottieComposition
 import com.airbnb.lottie.LottieCompositionFactory
 import com.airbnb.lottie.LottieDrawable
@@ -37,6 +34,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.random.Random
 
 private data class PreparedIntroAssets(
     val composition: LottieComposition?,
@@ -47,12 +46,15 @@ private data class PreparedIntroAssets(
  * Full-screen synchronized startup intro overlay:
  * 1. Highest-priority preload & audio-clock-locked playback of `intro_lottie.json` + `sfx_system_ready.wav`.
  * 2. Waits until intro playback finishes AND all background desktop content is ready.
- * 3. Accelerates `z` logarithmically, scaling via `size = d / (d - z)` toward infinity while
- *    morphing the Lottie from normal overlay into a live desktop cutout mask, then destroys itself.
+ * 3. One randomized ghost draw approximates motion blur: each moving shape is scattered along
+ *    its own path (progress rewind while playing, scale rewind while the logarithmic `z` zoom
+ *    accelerates); the GL renderer takes over the black veil and punches the refracted
+ *    silhouette hole once [IntroRevealController.pendingMask] is uploaded.
  */
 @Composable
 fun StartupIntroOverlay(
     isDesktopContentReady: Boolean,
+    revealController: IntroRevealController,
     onIntroDestroyed: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -66,6 +68,9 @@ fun StartupIntroOverlay(
     var phase by remember { mutableStateOf(IntroPhase.PREPARING) }
     var lottieProgress by remember { mutableFloatStateOf(0f) }
     var zoomState by remember { mutableStateOf(IntroZoomState()) }
+    var frameDtSec by remember { mutableFloatStateOf(1f / 60f) }
+    var ghostEnabled by remember { mutableStateOf(true) }
+    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
 
     val lottieDrawable = remember {
         LottieDrawable().apply {
@@ -74,21 +79,10 @@ fun StartupIntroOverlay(
         }
     }
 
-    val dstOutPaint = remember {
-        Paint().apply {
-            blendMode = BlendMode.DstOut
-            isAntiAlias = true
-        }
-    }
-    val overlayAlphaPaint = remember {
-        Paint().apply {
-            isAntiAlias = true
-        }
-    }
-
     DisposableEffect(Unit) {
         onDispose {
             audioPlayer.release()
+            revealController.reset()
             runCatching { lottieDrawable.clearComposition() }
         }
     }
@@ -123,12 +117,36 @@ fun StartupIntroOverlay(
         lottieDrawable.composition = comp
         lottieDrawable.setBounds(0, 0, comp.bounds.width(), comp.bounds.height())
 
+        val compW = comp.bounds.width().toFloat().coerceAtLeast(1f)
+        val compH = comp.bounds.height().toFloat().coerceAtLeast(1f)
         val durationSec = (comp.duration / 1000f).coerceAtLeast(0.1f)
+
+        fun publishReveal() {
+            val width = canvasSize.width
+            val height = canvasSize.height
+            if (width <= 0 || height <= 0) return
+            val state = zoomState
+            val baseFit = min(width / compW, height / compH)
+            revealController.request = RevealFrame(
+                compWidth = compW,
+                compHeight = compH,
+                canvasWidth = width,
+                canvasHeight = height,
+                viewCenterX = width * 0.5f,
+                viewCenterY = height * 0.5f,
+                compScale = baseFit * state.scale,
+                zoomStep = state.zoomStep,
+                zoomBlurPx = IntroMotionBlur.zoomBlurPx(state.zoomStep, width, height),
+                quality = if (width > 2560) 0 else 1
+            )
+        }
+
         phase = IntroPhase.PLAYING_INTRO
         audioPlayer.startSynced()
 
         var maxObservedSyncSec = 0f
         var prevFrameNanos = 0L
+        var slowFrames = 0
 
         while (phase != IntroPhase.DESTROYED) {
             withFrameNanos { frameNanos ->
@@ -138,6 +156,9 @@ fun StartupIntroOverlay(
                     ((frameNanos - prevFrameNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
                 }
                 prevFrameNanos = frameNanos
+                frameDtSec = dt
+                slowFrames = if (dt > 0.020f) slowFrames + 1 else 0
+                ghostEnabled = slowFrames < 2
 
                 when (phase) {
                     IntroPhase.PLAYING_INTRO -> {
@@ -149,6 +170,16 @@ fun StartupIntroOverlay(
                         if (prog >= 1f && latestDesktopReady) {
                             phase = IntroPhase.ZOOMING_TO_MASK
                             zoomState = IntroZoomState()
+                            val mask = rasterizeIntroMask(lottieDrawable, comp)
+                            if (mask != null && canvasSize.width > 0 && canvasSize.height > 0) {
+                                revealController.pendingMask = mask
+                                revealController.veilRendered = false
+                                revealController.active = true
+                                publishReveal()
+                            } else {
+                                // No GL veil available: reveal the desktop directly instead of staying black.
+                                revealController.veilRendered = true
+                            }
                         }
                     }
 
@@ -158,6 +189,8 @@ fun StartupIntroOverlay(
                         zoomState = nextZoom
                         if (nextZoom.reachedInf) {
                             phase = IntroPhase.DESTROYED
+                        } else if (revealController.active) {
+                            publishReveal()
                         }
                     }
 
@@ -166,6 +199,7 @@ fun StartupIntroOverlay(
             }
         }
 
+        revealController.reset()
         audioPlayer.release()
         runCatching { lottieDrawable.clearComposition() }
         latestOnDestroyed()
@@ -194,79 +228,100 @@ fun StartupIntroOverlay(
                     .background(Color.Black)
             )
         } else {
-            val maskBlend = zoomState.maskBlend.coerceIn(0f, 1f)
-            val overlayAlpha = (1f - maskBlend).coerceIn(0f, 1f)
-            val useOffscreenMask = maskBlend > 0.001f
+            val compW = comp.bounds.width().toFloat().coerceAtLeast(1f)
+            val compH = comp.bounds.height().toFloat().coerceAtLeast(1f)
+            val durationSec = (comp.duration / 1000f).coerceAtLeast(0.1f)
+            val progressPerSec = 1f / durationSec
 
             Canvas(
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer {
-                        compositingStrategy = if (useOffscreenMask) {
-                            CompositingStrategy.Offscreen
-                        } else {
-                            CompositingStrategy.Auto
-                        }
-                    }
+                    .onSizeChanged { canvasSize = it }
             ) {
-                val compW = comp.bounds.width().toFloat().coerceAtLeast(1f)
-                val compH = comp.bounds.height().toFloat().coerceAtLeast(1f)
                 val baseFitScale = min(size.width / compW, size.height / compH)
+                val zooming = phase == IntroPhase.ZOOMING_TO_MASK
                 val totalScale = baseFitScale * zoomState.scale
                 val cx = size.width * 0.5f
                 val cy = size.height * 0.5f
                 val compCx = compW * 0.5f
                 val compCy = compH * 0.5f
-                val fullBounds = Rect(0f, 0f, size.width, size.height)
+                val maskBlend = zoomState.maskBlend.coerceIn(0f, 1f)
+                val overlayAlpha = (1f - maskBlend).coerceIn(0f, 1f)
+                val glVeilActive = revealController.veilRendered
 
-                lottieDrawable.progress = lottieProgress
-
-                // Full-bleed black base: non-16:9 screens must never leak the desktop
-                // through the letterboxed sides while the intro is playing.
-                drawRect(color = Color.Black, alpha = 1f)
-
-                // Step 1: Dark mask veil around the mascot cutout as Lottie becomes a desktop mask
-                if (useOffscreenMask) {
-                    drawRect(
-                        color = Color.Black,
-                        alpha = maskBlend
-                    )
+                // Full-bleed black base: letterbox safety and cover until the GL veil acknowledges.
+                if (!glVeilActive) {
+                    drawRect(color = Color.Black, alpha = 1f)
                 }
 
-                drawIntoCanvas { canvas ->
-                    val nativeCanvas = canvas.nativeCanvas
+                if (overlayAlpha > 0.001f) {
+                    val blurAmount = if (zooming) {
+                        IntroMotionBlur.amount(zoomState.zoomStep)
+                    } else {
+                        IntroMotionBlur.PLAYBACK_AMOUNT
+                    }
+                    val exposureSec = IntroMotionBlur.exposureSec(frameDtSec)
+                    val nativeCanvas = drawContext.canvas.nativeCanvas
 
-                    // Step 2: Punch crisp vector cutout through the mask veil via DstOut
-                    if (useOffscreenMask) {
-                        canvas.saveLayer(fullBounds, dstOutPaint)
+                    fun drawArtwork(scale: Float, progress: Float, alpha: Float) {
+                        if (alpha <= 0.002f) return
+                        lottieDrawable.progress = progress
+                        lottieDrawable.alpha = (255f * alpha).roundToInt().coerceIn(0, 255)
+                        nativeCanvas.save()
                         nativeCanvas.translate(cx, cy)
-                        nativeCanvas.scale(totalScale, totalScale)
+                        nativeCanvas.scale(scale, scale)
                         nativeCanvas.translate(-compCx, -compCy)
                         lottieDrawable.draw(nativeCanvas)
-                        canvas.restore()
+                        nativeCanvas.restore()
                     }
 
-                    // Step 3: Draw normal Lottie overlay fading out (1 -> 0) into the mask reveal
-                    if (overlayAlpha > 0.001f) {
-                        if (overlayAlpha < 0.999f) {
-                            overlayAlphaPaint.alpha = overlayAlpha
-                            canvas.saveLayer(fullBounds, overlayAlphaPaint)
-                            nativeCanvas.translate(cx, cy)
-                            nativeCanvas.scale(totalScale, totalScale)
-                            nativeCanvas.translate(-compCx, -compCy)
-                            lottieDrawable.draw(nativeCanvas)
-                            canvas.restore()
-                        } else {
-                            nativeCanvas.save()
-                            nativeCanvas.translate(cx, cy)
-                            nativeCanvas.scale(totalScale, totalScale)
-                            nativeCanvas.translate(-compCx, -compCy)
-                            lottieDrawable.draw(nativeCanvas)
-                            canvas.restore()
-                        }
+                    // Single randomized ghost under the opaque current frame: each moving shape
+                    // lands on a random point of its own path, so trails scatter instead of
+                    // stacking discrete copies. Dropped on slow frames.
+                    val ghostAlpha = blurAmount * overlayAlpha
+                    if (ghostEnabled && ghostAlpha > 0.01f) {
+                        val fraction = IntroMotionBlur.ghostFraction(Random.nextFloat())
+                        drawArtwork(
+                            scale = if (zooming) {
+                                IntroMotionBlur.ghostScale(totalScale, zoomState.zoomStep, fraction)
+                            } else {
+                                totalScale
+                            },
+                            progress = if (zooming) {
+                                1f
+                            } else {
+                                IntroMotionBlur.ghostProgress(
+                                    lottieProgress,
+                                    progressPerSec,
+                                    exposureSec,
+                                    fraction
+                                )
+                            },
+                            alpha = ghostAlpha
+                        )
                     }
+                    drawArtwork(
+                        scale = totalScale,
+                        progress = if (zooming) 1f else lottieProgress,
+                        alpha = overlayAlpha
+                    )
+                    lottieDrawable.alpha = 255
                 }
             }
         }
     }
+}
+
+private fun rasterizeIntroMask(drawable: LottieDrawable, comp: LottieComposition): Bitmap? {
+    return runCatching {
+        val width = comp.bounds.width().coerceAtLeast(1)
+        val height = comp.bounds.height().coerceAtLeast(1)
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bitmap)
+        drawable.progress = 1f
+        drawable.alpha = 255
+        drawable.setBounds(0, 0, width, height)
+        drawable.draw(canvas)
+        bitmap
+    }.getOrNull()
 }

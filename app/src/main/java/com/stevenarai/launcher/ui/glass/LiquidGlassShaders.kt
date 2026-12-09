@@ -163,6 +163,112 @@ object LiquidGlassShaders {
     """
 
     /**
+     * Wallpaper bottom scrim: black gradient anchored to the bottom edge, fading out over the
+     * bottom [uBandFraction] of the screen. vTexCoord.y is 0 at the bottom of the GL quad.
+     */
+    const val WALLPAPER_BOTTOM_SCRIM_FRAG = """
+        precision mediump float;
+        uniform float uAlpha;
+        uniform float uBandFraction;
+        varying vec2 vTexCoord;
+        void main() {
+            float t = clamp(vTexCoord.y / max(uBandFraction, 0.001), 0.0, 1.0);
+            gl_FragColor = vec4(0.0, 0.0, 0.0, uAlpha * (1.0 - t));
+        }
+    """
+
+    /**
+     * Intro reveal composite: the intro scene renders into an offscreen FBO and is sampled here.
+     * Outside the (motion-streaked) silhouette the output is pure black, matching the previous
+     * DstOut veil. Inside, the silhouette alpha works as a pseudo height field: its gradient gives
+     * a wide-band normal for lens refraction with RGB dispersion, plus a radial zoom-blur fan driven
+     * by the per-frame scale growth (motion blur of the reveal).
+     */
+    const val INTRO_MASK_COMPOSITE_FRAG = """
+        precision highp float;
+        uniform highp sampler2D uScene;
+        uniform highp sampler2D uMask;
+        uniform vec2 uViewport;
+        uniform vec2 uCompSize;
+        uniform vec2 uViewCenterTop;
+        uniform vec2 uMaskTexel;
+        uniform float uCompScale;
+        uniform float uZoomStep;
+        uniform float uIorDelta;
+        uniform float uDispersion;
+        uniform float uSpherical;
+        uniform float uZoomBlurPx;
+        uniform float uQuality;
+        varying vec2 vTexCoord;
+
+        // uViewCenterTop is the screen-space center in top-down px; comp space is centered on the
+        // composition itself, so screen offsets divide around the comp center, not around (0,0).
+        vec2 compPos(vec2 screenTop, float mul) {
+            return uCompSize * 0.5 + (screenTop - uViewCenterTop) / max(uCompScale * mul, 1e-3);
+        }
+
+        float hole(vec2 maskUv) {
+            return texture2D(uMask, clamp(maskUv, 0.002, 0.998)).a;
+        }
+
+        vec3 scene(vec2 uv) {
+            return texture2D(uScene, clamp(uv, 0.002, 0.998)).rgb;
+        }
+
+        void main() {
+            vec2 screenTop = vec2(vTexCoord.x, 1.0 - vTexCoord.y) * uViewport;
+            float zoomStep = max(uZoomStep, 1.0);
+
+            vec2 maskUv = compPos(screenTop, 1.0) / uCompSize;
+            float cover = hole(maskUv);
+            if (uQuality > 0.5 && zoomStep > 1.002) {
+                float h1 = hole(compPos(screenTop, 1.0 / zoomStep) / uCompSize);
+                float h2 = hole(compPos(screenTop, 1.0 / (zoomStep * zoomStep)) / uCompSize);
+                cover = cover * 0.55 + h1 * 0.29 + h2 * 0.16;
+            }
+            if (cover < 0.004) {
+                gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+                return;
+            }
+
+            // Wide-band pseudo normal; the larger of 6 mask texels and ~14 screen px keeps the
+            // lens edge stable as the silhouette scales.
+            vec2 uvStep = max(uMaskTexel * 6.0, (14.0 / max(uCompScale, 1.0)) / uCompSize);
+            float gx = hole(maskUv + vec2(uvStep.x, 0.0)) - hole(maskUv - vec2(uvStep.x, 0.0));
+            float gy = hole(maskUv + vec2(0.0, uvStep.y)) - hole(maskUv - vec2(0.0, uvStep.y));
+            float edge = clamp(length(vec2(gx, gy)) * 1.6, 0.0, 1.0);
+            vec2 lensNormal = vec2(gx, -gy) / max(length(vec2(gx, gy)), 1e-4);
+
+            float refractAmt = uIorDelta * (0.020 + 0.030 * uSpherical) * edge;
+            float dispAmt = uIorDelta * (0.003 + 0.007 * uDispersion) * edge;
+            vec2 baseUv = vTexCoord + lensNormal * refractAmt;
+            vec2 radialStep = (vTexCoord - 0.5) * (uZoomBlurPx / max(uViewport, vec2(1.0)));
+
+            vec3 color;
+            if (uQuality > 0.5 && uZoomBlurPx > 0.4) {
+                vec3 center = vec3(
+                    scene(baseUv - lensNormal * dispAmt - radialStep * 0.6).r,
+                    scene(baseUv).g,
+                    scene(baseUv + lensNormal * dispAmt - radialStep * 0.3).b
+                );
+                color = center * 0.62 +
+                    scene(baseUv - radialStep * 1.4) * 0.24 +
+                    scene(baseUv - radialStep * 2.2) * 0.14;
+            } else if (uQuality > 0.5) {
+                color = vec3(
+                    scene(baseUv - lensNormal * dispAmt).r,
+                    scene(baseUv).g,
+                    scene(baseUv + lensNormal * dispAmt).b
+                );
+            } else {
+                color = scene(baseUv);
+            }
+
+            gl_FragColor = vec4(color * clamp(cover, 0.0, 1.0), 1.0);
+        }
+    """
+
+    /**
      * Liquid Glass Surface Shader:
      * - Surface profile smoothly blending flat interior and spherical dome curvature
      * - Adjustable Refractive Index (uRefractiveIndex 1.0..2.0) & split RGB channel dispersion

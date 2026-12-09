@@ -60,6 +60,7 @@ class MainActivity : ComponentActivity() {
                     onChangeBrightnessBias = viewModel::setGlassBrightnessBias,
                     onChangeNoiseStrength = viewModel::setGlassNoiseStrength,
                     onChangeEdgeRadialBlur = viewModel::setGlassEdgeRadialBlur,
+                    onChangeBottomScrimAlpha = viewModel::setWallpaperBottomScrimAlpha,
                     onToggle24HourClock = viewModel::setUse24HourClock,
                     onResetApps = viewModel::resetAppCustomization
                 )

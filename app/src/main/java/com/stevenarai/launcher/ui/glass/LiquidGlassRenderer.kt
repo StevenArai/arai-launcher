@@ -9,6 +9,7 @@ import android.opengl.GLUtils
 import android.os.SystemClock
 import android.util.Log
 import androidx.compose.ui.graphics.Color
+import com.stevenarai.launcher.ui.intro.IntroRevealController
 import java.nio.FloatBuffer
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
@@ -24,6 +25,7 @@ data class GlassRenderParams(
     val brightnessBias: Float = 0.32f,
     val noiseStrength: Float = 0.82f,
     val edgeRadialBlur: Float = 0.30f,
+    val bottomScrimAlpha: Float = 0.25f,
     val isSettingsOpen: Boolean = false
 )
 
@@ -31,7 +33,8 @@ class LiquidGlassRenderer(
     context: Context,
     private val regionRegistry: GlassRegionRegistry,
     private val scene: DesktopGlScene,
-    private val density: Float
+    private val density: Float,
+    private val revealController: IntroRevealController? = null
 ) : GLSurfaceView.Renderer {
 
     @Volatile
@@ -83,6 +86,15 @@ class LiquidGlassRenderer(
     private var dimProgram: GlShaderProgram? = null
     private var glassProgram: GlShaderProgram? = null
     private var texturedProgram: GlShaderProgram? = null
+    private var introCompositeProgram: GlShaderProgram? = null
+    private var scrimProgram: GlShaderProgram? = null
+
+    private var introMaskTex = 0
+    private var introMaskWidth = 0
+    private var introMaskHeight = 0
+    private var introSceneFbo = 0
+    private var introSceneTex = 0
+    private var veilAckPending = false
 
     private val fullscreenPosBuffer: FloatBuffer = GlShaderProgram.createFloatBuffer(
         floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)
@@ -133,6 +145,14 @@ class LiquidGlassRenderer(
                 LiquidGlassShaders.TEXTURED_QUAD_VERT,
                 LiquidGlassShaders.TEXTURED_ROUNDED_FRAG
             )
+            introCompositeProgram = GlShaderProgram(
+                LiquidGlassShaders.FULLSCREEN_QUAD_VERT,
+                LiquidGlassShaders.INTRO_MASK_COMPOSITE_FRAG
+            )
+            scrimProgram = GlShaderProgram(
+                LiquidGlassShaders.FULLSCREEN_QUAD_VERT,
+                LiquidGlassShaders.WALLPAPER_BOTTOM_SCRIM_FRAG
+            )
         }.onFailure {
             Log.e(TAG, "Failed to initialize GLES2 programs", it)
         }
@@ -162,7 +182,18 @@ class LiquidGlassRenderer(
             bindSampler("uTexture", 0)
             bindSampler("uBlurredTex", 1)
         }
+        introCompositeProgram?.apply {
+            use()
+            bindSampler("uScene", 0)
+            bindSampler("uMask", 1)
+        }
         GLES20.glUseProgram(0)
+
+        // Texture ids from a previous GL context are invalid here; force a mask re-upload.
+        introMaskTex = 0
+        introMaskWidth = 0
+        introMaskHeight = 0
+        veilAckPending = false
 
         val textures = IntArray(2)
         GLES20.glGenTextures(2, textures, 0)
@@ -195,12 +226,16 @@ class LiquidGlassRenderer(
     fun onSurfaceDestroyed() {
         textureAtlas.releaseAll()
         deleteFbos()
-        val texIds = intArrayOf(prevTexId, currTexId).filter { it != 0 }.toIntArray()
+        val texIds = intArrayOf(prevTexId, currTexId, introMaskTex).filter { it != 0 }.toIntArray()
         if (texIds.isNotEmpty()) {
             GLES20.glDeleteTextures(texIds.size, texIds, 0)
         }
         prevTexId = 0
         currTexId = 0
+        introMaskTex = 0
+        introMaskWidth = 0
+        introMaskHeight = 0
+        veilAckPending = false
         hasPrevTex = false
         hasCurrTex = false
         currentWallpaperId = null
@@ -210,6 +245,7 @@ class LiquidGlassRenderer(
         dimProgram = null
         glassProgram = null
         texturedProgram = null
+        introCompositeProgram = null
     }
 
     override fun onDrawFrame(gl: GL10?) {
@@ -221,6 +257,37 @@ class LiquidGlassRenderer(
         val dProg = dimProgram ?: return
         val gProg = glassProgram ?: return
         val tProg = texturedProgram ?: return
+
+        // Intro reveal: promote the deferred ack first, then make sure the static silhouette
+        // is uploaded before allowing the scene to be redirected into the offscreen FBO.
+        val controller = revealController
+        if (veilAckPending) {
+            controller?.veilRendered = true
+            veilAckPending = false
+        }
+        if (controller?.active == true && introMaskTex == 0) {
+            controller.pendingMask?.let { mask ->
+                if (!mask.isRecycled) uploadIntroMask(mask)
+            }
+        }
+        val revealRequest = controller?.request
+        val revealActive = controller?.active == true &&
+            introCompositeProgram != null &&
+            introMaskTex != 0 &&
+            introMaskWidth > 0 &&
+            introMaskHeight > 0 &&
+            revealRequest != null
+        if (revealActive && introSceneFbo == 0) {
+            val pair = createFbo(viewportWidth, viewportHeight)
+            introSceneFbo = pair.first
+            introSceneTex = pair.second
+        } else if (!revealActive && introSceneFbo != 0) {
+            deleteIntroSceneFbo()
+        }
+        if (controller?.active == true && (introCompositeProgram == null || introMaskTex == 0)) {
+            // The GL veil cannot draw: let Compose drop its black cover rather than stay black.
+            controller.veilRendered = true
+        }
 
         val params = renderParams
         val now = SystemClock.uptimeMillis()
@@ -286,8 +353,8 @@ class LiquidGlassRenderer(
         val blurTextureId = if (effectiveBlurRadius > 0.1f) blurVTex else sharpTex
         val blurMix = (effectiveBlurRadius / 2.5f).coerceIn(0f, 1f)
 
-        // Blit wallpaper background to main framebuffer (transitions to blurred & darkened during app launch)
-        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+        // Blit wallpaper background to the main framebuffer (or the intro scene FBO while revealing)
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, if (revealActive) introSceneFbo else 0)
         GLES20.glViewport(0, 0, viewportWidth, viewportHeight)
         blProg.use()
         bindTextureUnit(0, sharpTex)
@@ -298,6 +365,19 @@ class LiquidGlassRenderer(
 
         GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+
+        // Wallpaper bottom scrim: black gradient rising from the bottom quarter, behind all UI.
+        if (params.bottomScrimAlpha > 0.002f) {
+            scrimProgram?.let { sp ->
+                sp.use()
+                GLES20.glUniform1f(
+                    sp.getUniformLocation("uAlpha"),
+                    params.bottomScrimAlpha.coerceIn(0f, 1f)
+                )
+                GLES20.glUniform1f(sp.getUniformLocation("uBandFraction"), 0.25f)
+                drawFullscreenQuad(sp)
+            }
+        }
 
         val dockAlpha = launchState?.dockAlpha ?: 1f
         val dockOffsetY = launchState?.dockOffsetY ?: 0f
@@ -646,6 +726,58 @@ class LiquidGlassRenderer(
         }
 
         GLES20.glDisable(GLES20.GL_BLEND)
+
+        // Intro reveal composite: black outside the streaked silhouette, refracted scene inside.
+        if (revealActive) {
+            val request = revealRequest
+            val prog = introCompositeProgram
+            if (request != null && prog != null) {
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+                GLES20.glViewport(0, 0, viewportWidth, viewportHeight)
+                prog.use()
+                bindTextureUnit(0, introSceneTex)
+                bindTextureUnit(1, introMaskTex)
+                GLES20.glUniform2f(
+                    prog.getUniformLocation("uViewport"),
+                    viewportWidth.toFloat(),
+                    viewportHeight.toFloat()
+                )
+                GLES20.glUniform2f(
+                    prog.getUniformLocation("uCompSize"),
+                    request.compWidth,
+                    request.compHeight
+                )
+                GLES20.glUniform2f(
+                    prog.getUniformLocation("uViewCenterTop"),
+                    request.viewCenterX,
+                    request.viewCenterY
+                )
+                GLES20.glUniform2f(
+                    prog.getUniformLocation("uMaskTexel"),
+                    1f / introMaskWidth.toFloat(),
+                    1f / introMaskHeight.toFloat()
+                )
+                GLES20.glUniform1f(prog.getUniformLocation("uCompScale"), request.compScale)
+                GLES20.glUniform1f(prog.getUniformLocation("uZoomStep"), request.zoomStep)
+                GLES20.glUniform1f(prog.getUniformLocation("uZoomBlurPx"), request.zoomBlurPx)
+                GLES20.glUniform1f(prog.getUniformLocation("uQuality"), request.quality.toFloat())
+                GLES20.glUniform1f(
+                    prog.getUniformLocation("uIorDelta"),
+                    (params.refractiveIndex - 1f).coerceIn(0f, 1f)
+                )
+                GLES20.glUniform1f(
+                    prog.getUniformLocation("uDispersion"),
+                    params.dispersionStrength.coerceIn(0f, 1f)
+                )
+                GLES20.glUniform1f(
+                    prog.getUniformLocation("uSpherical"),
+                    params.sphericalStrength.coerceIn(0f, 1f)
+                )
+                drawFullscreenQuad(prog)
+                veilAckPending = true
+            }
+        }
+
         if (!notifiedDesktopReady && (hasCurrTex || snap.wallpaperCount == 0)) {
             notifiedDesktopReady = true
             onFirstDesktopFrameRendered?.invoke()
@@ -907,6 +1039,31 @@ class LiquidGlassRenderer(
         sharpFbo = 0; sharpTex = 0
         blurHFbo = 0; blurHTex = 0
         blurVFbo = 0; blurVTex = 0
+        deleteIntroSceneFbo()
+    }
+
+    private fun deleteIntroSceneFbo() {
+        if (introSceneFbo != 0) {
+            GLES20.glDeleteFramebuffers(1, intArrayOf(introSceneFbo), 0)
+            introSceneFbo = 0
+        }
+        if (introSceneTex != 0) {
+            GLES20.glDeleteTextures(1, intArrayOf(introSceneTex), 0)
+            introSceneTex = 0
+        }
+    }
+
+    private fun uploadIntroMask(bitmap: Bitmap) {
+        if (introMaskTex == 0) {
+            val textures = IntArray(1)
+            GLES20.glGenTextures(1, textures, 0)
+            introMaskTex = textures[0]
+            configureLinearTexture(introMaskTex)
+        }
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, introMaskTex)
+        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
+        introMaskWidth = bitmap.width
+        introMaskHeight = bitmap.height
     }
 
     private fun scaleRect(src: RectF, scale: Float): RectF {

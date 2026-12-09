@@ -15,7 +15,9 @@ data class IntroZoomState(
     val velocityZ: Float = 0f,
     val scale: Float = 1f,
     val maskBlend: Float = 0f,
-    val reachedInf: Boolean = false
+    val reachedInf: Boolean = false,
+    /** Per-frame scale growth, used as the motion-blur streak driver. */
+    val zoomStep: Float = 1f
 )
 
 /**
@@ -48,13 +50,16 @@ object IntroZoomMath {
         val reachedInf = !rawScale.isFinite() || rawScale >= INF_SCALE_THRESHOLD
         val clampedScale = if (reachedInf) INF_SCALE_THRESHOLD else rawScale
         val maskBlend = (nextElapsed / MASK_BLEND_DURATION_SEC).coerceIn(0f, 1f)
+        val prevScale = current.scale.coerceAtLeast(1e-4f)
+        val zoomStep = if (reachedInf) 1f else (clampedScale / prevScale).coerceIn(1f, 1.6f)
         return IntroZoomState(
             elapsedSec = nextElapsed,
             z = nextZ,
             velocityZ = nextVelZ,
             scale = clampedScale,
             maskBlend = maskBlend,
-            reachedInf = reachedInf
+            reachedInf = reachedInf,
+            zoomStep = zoomStep
         )
     }
 }

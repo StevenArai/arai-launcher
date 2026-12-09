@@ -39,6 +39,7 @@ import com.stevenarai.launcher.ui.glass.DesktopSceneSnapshot
 import com.stevenarai.launcher.ui.glass.GlassRegionRegistry
 import com.stevenarai.launcher.ui.glass.GlassRenderParams
 import com.stevenarai.launcher.ui.glass.LiquidGlassBackdropView
+import com.stevenarai.launcher.ui.intro.IntroRevealController
 import com.stevenarai.launcher.ui.intro.StartupIntroOverlay
 import com.stevenarai.launcher.ui.viewmodel.LauncherUiState
 import com.stevenarai.launcher.ui.viewmodel.SettingsTab
@@ -73,6 +74,7 @@ fun LauncherHomeScreen(
     onChangeBrightnessBias: (Float) -> Unit,
     onChangeNoiseStrength: (Float) -> Unit,
     onChangeEdgeRadialBlur: (Float) -> Unit,
+    onChangeBottomScrimAlpha: (Float) -> Unit,
     onToggle24HourClock: (Boolean) -> Unit,
     onResetApps: () -> Unit,
     modifier: Modifier = Modifier
@@ -118,6 +120,7 @@ fun LauncherHomeScreen(
 
     var isGlDesktopRendered by remember { mutableStateOf(false) }
     var introDestroyed by remember { mutableStateOf(false) }
+    val introRevealController = remember { IntroRevealController() }
 
     LaunchedEffect(introDestroyed) {
         if (introDestroyed && !uiState.hasRootStorageAccess && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -187,6 +190,7 @@ fun LauncherHomeScreen(
         uiState.settings.glassBrightnessBias,
         uiState.settings.glassNoiseStrength,
         uiState.settings.glassEdgeRadialBlur,
+        uiState.settings.wallpaperBottomScrimAlpha,
         uiState.isSettingsOpen
     ) {
         GlassRenderParams(
@@ -197,6 +201,7 @@ fun LauncherHomeScreen(
             brightnessBias = uiState.settings.glassBrightnessBias,
             noiseStrength = uiState.settings.glassNoiseStrength,
             edgeRadialBlur = uiState.settings.glassEdgeRadialBlur,
+            bottomScrimAlpha = uiState.settings.wallpaperBottomScrimAlpha,
             isSettingsOpen = uiState.isSettingsOpen
         )
     }
@@ -216,6 +221,7 @@ fun LauncherHomeScreen(
                 wallpaperBitmap = uiState.currentWallpaperBitmap,
                 renderParams = renderParams,
                 isIntroActive = !introDestroyed,
+                revealController = introRevealController,
                 onDesktopReady = { isGlDesktopRendered = true }
             )
 
@@ -243,6 +249,7 @@ fun LauncherHomeScreen(
                     onChangeBrightnessBias = onChangeBrightnessBias,
                     onChangeNoiseStrength = onChangeNoiseStrength,
                     onChangeEdgeRadialBlur = onChangeEdgeRadialBlur,
+                    onChangeBottomScrimAlpha = onChangeBottomScrimAlpha,
                     onToggle24HourClock = onToggle24HourClock,
                     onMoveApp = { pkg, delta -> onMoveApp(pkg, delta) },
                     onTogglePinApp = onTogglePinApp,
@@ -254,6 +261,7 @@ fun LauncherHomeScreen(
             if (!introDestroyed) {
                 StartupIntroOverlay(
                     isDesktopContentReady = uiState.isDesktopDataReady && isGlDesktopRendered,
+                    revealController = introRevealController,
                     onIntroDestroyed = { introDestroyed = true }
                 )
             }

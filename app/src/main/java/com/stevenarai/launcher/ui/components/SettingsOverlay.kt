@@ -113,6 +113,7 @@ fun SettingsOverlay(
     onChangeBrightnessBias: (Float) -> Unit,
     onChangeNoiseStrength: (Float) -> Unit,
     onChangeEdgeRadialBlur: (Float) -> Unit,
+    onChangeBottomScrimAlpha: (Float) -> Unit,
     onToggle24HourClock: (Boolean) -> Unit,
     onMoveApp: (String, Int) -> Unit,
     onTogglePinApp: (String) -> Unit,
@@ -254,6 +255,7 @@ fun SettingsOverlay(
                             onChangeBrightnessBias = onChangeBrightnessBias,
                             onChangeNoiseStrength = onChangeNoiseStrength,
                             onChangeEdgeRadialBlur = onChangeEdgeRadialBlur,
+                            onChangeBottomScrimAlpha = onChangeBottomScrimAlpha,
                             onToggle24HourClock = onToggle24HourClock
                         )
 
@@ -642,6 +644,7 @@ private fun LiquidGlassSettingsPane(
     onChangeBrightnessBias: (Float) -> Unit,
     onChangeNoiseStrength: (Float) -> Unit,
     onChangeEdgeRadialBlur: (Float) -> Unit,
+    onChangeBottomScrimAlpha: (Float) -> Unit,
     onToggle24HourClock: (Boolean) -> Unit
 ) {
     Column(
@@ -724,6 +727,16 @@ private fun LiquidGlassSettingsPane(
             displayValue = "${(uiState.settings.glassEdgeRadialBlur * 100).roundToInt()}%",
             onValueChange = onChangeEdgeRadialBlur,
             testTagPrefix = "radial_blur"
+        )
+
+        GlassSliderRow(
+            title = stringResource(R.string.wallpaper_bottom_scrim_label),
+            value = uiState.settings.wallpaperBottomScrimAlpha,
+            valueRange = 0.0f..1.0f,
+            step = 0.05f,
+            displayValue = "${(uiState.settings.wallpaperBottomScrimAlpha * 100).roundToInt()}%",
+            onValueChange = onChangeBottomScrimAlpha,
+            testTagPrefix = "bottom_scrim"
         )
 
         Row(
